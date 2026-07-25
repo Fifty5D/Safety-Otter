@@ -9,3 +9,5 @@ pysftp
 beautifulsoup4
 asyncpraw
 unidecode
+paramiko
+gspread

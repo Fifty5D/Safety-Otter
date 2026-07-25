@@ -1,96 +1,109 @@
-import json
-import os
+import os, re, asyncio, discord, json, datetime, logging, random
+import pytz # type: ignore
 
-import discord
-from discord.ext import commands
+from discord.ext import commands  # type: ignore
+from random import randint
+
+import logger
+log = logging.getLogger("SafetyOtter")
+
+if not os.path.exists("./secret.py"):
+    with open("secret.py", "w") as f:
+        f.write("")
+    log.critical("No secret.py file found!\nFile is created and must be filled in; read README\nExiting program")
+    exit()
 
 import secret
 
-INENTS = discord.Intents.all()
-COGS = [cog[:-3] for cog in os.listdir("cogs/") if cog.endswith(".py")]
-GUILD = discord.Object(secret.GUILD_ID)
+from constants.config import*
+from constants.constants import*
+GUILD = discord.Object(id=secret.GUILD_ID)  # replace with your guild id
 
-#Setting up the bot
+# Set up directories
+def setupDirectory(dirName: str) -> None:
+    if not os.path.exists(dirName):
+        # log.info(f"Creating directory '{dirName}'")
+        os.mkdir(dirName)
+
+usedDirectories = ("data", "tmp")
+for directory in usedDirectories:
+    setupDirectory(directory)
+
+
+# Set up data JSON files
+def setupJSONDataFile(filename: str, dump: list | dict) -> None:
+    if not os.path.exists(filename):
+        # log.info(f"Creating data file '{filename}'")
+        with open(filename, "w") as f:
+            json.dump(dump, f, indent=4)
+
+COGS = [cog[:-3] for cog in os.listdir("cogs/") if cog.endswith(".py")]
+INTENTS = discord.Intents.all()
+UTC = pytz.utc
+
 class SafetyOtter(commands.Bot):
-    def __init__(self, *, intents: discord.Intents):
+    """Safety Otter bot."""
+    def __init__(self, *, intents: discord.Intents) -> None:
         super().__init__(
-            command_prefix="-", 
-            intents=intents, 
-            activity=discord.Activity(type=discord.ActivityType.playing, name="Renting Storage Units like a BOSS"),
+            command_prefix=COMMAND_PREFIX,
+            intents=intents,
+            activity=discord.Activity(  # 🐍
+                type=discord.ActivityType.watching,
+                name="you"
+            ),
             status=discord.Status.online
         )
+        self.cogsReady = {cog: False for cog in COGS}
 
     async def setup_hook(self) -> None:
         for cog in COGS:
-            await bot.load_extension(f"cogs.{cog}")
+            await client.load_extension(f"cogs.{cog}")
         self.tree.copy_global_to(guild=GUILD)  # This copies the global commands over to your guild.
         await self.tree.sync(guild=GUILD)
-        
-bot = SafetyOtter(intents=discord.Intents.all())
 
-#Configure the bot
-@bot.event
-async def on_ready():
-    print(f"Logged in as {bot.user.name} ({bot.user.id}")
+client = SafetyOtter(intents=INTENTS)
 
-with open("config.json", "r") as f:
-    config = json.load(f)
-    bot.config = config
+@client.event
+async def on_ready() -> None:
+    while not all(client.cogsReady.values()):
+        await asyncio.sleep(1)
 
-#Configure / command add modal for inputs
-#Todo: add modal for inputs
-@bot.tree.command(name="configure", description="Configure the bot for your server.", guild=discord.Object(secret.GUILD_ID))
-async def configure(interaction: discord.Interaction, key: str, value: str):
+    log.info(f"Bot Ready! Logged in as {client.user}")
+
+@client.event
+async def on_message(message: discord.Message) -> None:
+    return
+
+@client.command()
+@commands.has_any_role(NUMMER)
+async def reload(ctx: commands.Context) -> None:
+    """Reload bot cogs."""
+    log.info(f"{ctx.author.id} [{ctx.author.display_name}] Reloading bot cogs")
+    for cog in COGS:
+        await client.reload_extension(f"cogs.{cog}")
+
     try:
-        if interaction.user.guild_permissions.administrator or interaction.user.id in config[str(interaction.guild.id)]["admins"]:
-            if key in config[str(interaction.guild.id)]["roles"] and value.isdigit():
-                config[str(interaction.guild.id)]["roles"][key] = int(value)
-            elif key in config[str(interaction.guild.id)]["channels"] and value.isdigit():
-                config[str(interaction.guild.id)]["channels"][key] = int(value)
-            else:
-                config[str(interaction.guild.id)][key] = int(value) if value.isdigit() else value
-            with open("config.json", "w") as f:
-                json.dump(config, f, indent=4)
-            await interaction.response.send_message(f"Set {key} to {value}", ephemeral=True, delete_after=10)
-        else:
-            await interaction.response.send_message("You do not have permission to use this command.", ephemeral=True, delete_after=10)
-    except discord.HTTPException:
-        await interaction.response.send_message("An error occurred while trying to configure the bot. Please try again later.", ephemeral=True, delete_after=10)
-        
-#Add admin / command
-@bot.tree.command(name="add_admin", description="Add a user as an admin.")
-async def add_admin(interaction: discord.Interaction, add_admin: discord.User):
-    try:
-        if interaction.user.guild_permissions.administrator:
-            if str(add_admin.id) in config[str(interaction.guild.id)]["admins"]:
-                await interaction.response.send_message(f"<@{add_admin.id}> is already an admin.", ephemeral=True, delete_after=10)
-                return
-            config[str(interaction.guild.id)]["admins"][str(add_admin.id)] = add_admin.id
-            with open("config.json", "w") as f:
-                json.dump(config, f, indent=4)
-            await interaction.response.send_message(f"Added <@{add_admin.id}> as an admin.", ephemeral=True, delete_after=10)
-        else:
-            await interaction.response.send_message("You do not have permission to use this command.", ephemeral=True, delete_after=10)
-    except discord.HTTPException:
-        await interaction.response.send_message("An error occurred while trying to add the admin. Please try again later.", ephemeral=True, delete_after=10)
+        log.debug(f"Syncing guild: {await client.tree.sync(guild=GUILD)}")
+        log.debug(f"Syncing global: {await client.tree.sync()}")
+    except Exception as e:
+        log.exception(f"Error syncing commands: {e}")
 
-#Remove admin / command
-@bot.tree.command(name="remove_admin", description="Remove a user as an admin.", guild=discord.Object(secret.GUILD_ID))
-async def remove_admin(interaction: discord.Interaction, remove_admin: discord.User):
-    try:
-        if interaction.user.guild_permissions.administrator or interaction.user.id in config[str(interaction.guild.id)]["admins"]:
-            if str(remove_admin.id) not in config[str(interaction.guild.id)]["admins"]:
-                await interaction.response.send_message(f"<@{remove_admin.id}> is not an admin.", ephemeral=True, delete_after=10)
-                return
-            del config[str(interaction.guild.id)]["admins"][str(remove_admin.id)]
-            with open("config.json", "w") as f:
-                json.dump(config, f, indent=4)
-            await interaction.response.send_message(f"Removed <@{remove_admin.id}> as an admin.", ephemeral=True, delete_after=10)
-        else:
-            await interaction.response.send_message("You do not have permission to use this command.", ephemeral=True, delete_after=10)
-    except discord.HTTPException:
-        await interaction.response.send_message("An error occurred while trying to remove the admin. Please try again later.", ephemeral=True, delete_after=10)
+    await ctx.send("Cogs reloaded!")
 
-#Start the bot
+
+@client.command()
+@commands.has_any_role(NUMMER)
+async def stop(ctx: commands.Context) -> None:
+    """Stops bot."""
+    await client.close()
+
+
 if __name__ == "__main__":
-    bot.run(secret.TOKEN)
+    log.info("Bot starting")
+    try:
+        formatter = log.handlers[0].formatter if log.handlers and log.handlers[0].formatter else logging.Formatter()
+        client.run(secret.TOKEN, log_formatter=formatter, log_level=logging.INFO)
+    except Exception as e:
+        log.exception(e)
+    finally:
+        log.info("Bot stopped")
