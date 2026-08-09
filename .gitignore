@@ -1,3 +1,5 @@
 secret.py
 .venv
 __pycache__
+data/embed_templates.json
+data/embed_templates.json.tmp

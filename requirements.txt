@@ -1,4 +1,4 @@
-discord.py
+discord.py>=2.7,<3.0
 audioop-lts; python_version >= "3.13"
 urllib3
 pytz
