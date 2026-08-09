@@ -533,6 +533,10 @@ class FieldManagerView(DraftManagerView):
         self.move_down.disabled = (
             not selected or self.selected_index == len(self.editor.draft.fields) - 1
         )
+        self.move_to_top.disabled = not selected or self.selected_index == 0
+        self.move_to_bottom.disabled = (
+            not selected or self.selected_index == len(self.editor.draft.fields) - 1
+        )
 
     def render_content(self) -> str:
         if self.selected_index is None:
@@ -594,20 +598,23 @@ class FieldManagerView(DraftManagerView):
         await self.editor.refresh_preview()
         await self.refresh()
 
-    async def _move(self, interaction: discord.Interaction, offset: int) -> None:
+    async def _move_to(
+        self,
+        interaction: discord.Interaction,
+        new_index: int,
+    ) -> None:
         index = self.selected_index
         if index is None:
             await respond_error(interaction, "Select a field first.")
             return
-        new_index = index + offset
 
         def mutate(draft: EmbedDraft) -> None:
             if not 0 <= new_index < len(draft.fields):
                 raise DraftValidationError("That field cannot move any farther.")
-            draft.fields[index], draft.fields[new_index] = (
-                draft.fields[new_index],
-                draft.fields[index],
-            )
+            if index == new_index:
+                raise DraftValidationError("That field is already in that position.")
+            field = draft.fields.pop(index)
+            draft.fields.insert(new_index, field)
 
         try:
             await self.editor.apply_mutation(mutate)
@@ -625,7 +632,10 @@ class FieldManagerView(DraftManagerView):
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
-        await self._move(interaction, -1)
+        if self.selected_index is None:
+            await respond_error(interaction, "Select a field first.")
+            return
+        await self._move_to(interaction, self.selected_index - 1)
 
     @discord.ui.button(label="Move Down", style=discord.ButtonStyle.secondary, row=1)
     async def move_down(
@@ -633,7 +643,34 @@ class FieldManagerView(DraftManagerView):
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
-        await self._move(interaction, 1)
+        if self.selected_index is None:
+            await respond_error(interaction, "Select a field first.")
+            return
+        await self._move_to(interaction, self.selected_index + 1)
+
+    @discord.ui.button(
+        label="Move to Top",
+        style=discord.ButtonStyle.secondary,
+        row=2,
+    )
+    async def move_to_top(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._move_to(interaction, 0)
+
+    @discord.ui.button(
+        label="Move to Bottom",
+        style=discord.ButtonStyle.secondary,
+        row=2,
+    )
+    async def move_to_bottom(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._move_to(interaction, len(self.editor.draft.fields) - 1)
 
     @discord.ui.button(label="Close", style=discord.ButtonStyle.secondary, row=2)
     async def close(

@@ -5,7 +5,7 @@ import types
 import unittest
 from datetime import timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 from discord.ext import commands
@@ -228,6 +228,60 @@ class ExtensionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(main_modal.description.default), 4000)
                 self.assertEqual(len(main_modal.description_ending.default), 96)
             finally:
+                editor.stop()
+                await bot.close()
+
+    async def test_field_manager_moves_selected_field_to_top_and_bottom(self) -> None:
+        bot = commands.Bot(command_prefix="-", intents=discord.Intents.none())
+        with tempfile.TemporaryDirectory() as directory:
+            store = TemplateStore(Path(directory) / "templates.json")
+            editor = views.EmbedBuilderView(
+                bot=bot,
+                owner_id=1,
+                guild_id=2,
+                template_store=store,
+                draft=EmbedDraft(
+                    fields=[
+                        EmbedFieldDraft("First", "1"),
+                        EmbedFieldDraft("Second", "2"),
+                        EmbedFieldDraft("Third", "3"),
+                    ]
+                ),
+            )
+            manager = views.FieldManagerView(editor)
+            interaction = MagicMock()
+            interaction.response.defer = AsyncMock()
+
+            try:
+                manager.selected_index = 1
+                manager.sync_controls()
+                self.assertFalse(manager.move_to_top.disabled)
+                self.assertFalse(manager.move_to_bottom.disabled)
+
+                await manager._move_to(interaction, 0)
+                manager.sync_controls()
+                self.assertEqual(
+                    [field.name for field in editor.draft.fields],
+                    ["Second", "First", "Third"],
+                )
+                self.assertEqual(manager.selected_index, 0)
+                self.assertTrue(manager.move_to_top.disabled)
+
+                await manager._move_to(interaction, 2)
+                manager.sync_controls()
+                self.assertEqual(
+                    [field.name for field in editor.draft.fields],
+                    ["First", "Third", "Second"],
+                )
+                self.assertEqual(manager.selected_index, 2)
+                self.assertTrue(manager.move_to_bottom.disabled)
+
+                row_counts: dict[int, int] = {}
+                for child in manager.children:
+                    row_counts[child.row] = row_counts.get(child.row, 0) + 1
+                self.assertTrue(all(count <= 5 for count in row_counts.values()))
+            finally:
+                manager.stop()
                 editor.stop()
                 await bot.close()
 
